@@ -1,0 +1,106 @@
+name: Build Oleafly Revision Workbench (macOS Apple Silicon)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "可选：发布到 GitHub Releases 的版本号（留空则仅上传构建产物 Artifact）"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*-revision*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      # Vite build graph exceeds Node's default ~4GB heap on 7GB macOS arm64 runners.
+      NODE_OPTIONS: --max-old-space-size=6144
+
+    steps:
+      - name: Checkout Fork
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Resolve Rust toolchain from rust-toolchain.toml
+        id: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="stable"
+          if [ -f rust-toolchain.toml ]; then
+            channel="$(awk -F'"' '/^[ \t]*channel[ \t]*=/ { print $2; exit }' rust-toolchain.toml)"
+          fi
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.channel }}
+          targets: aarch64-apple-darwin
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> src-tauri/target
+          key: aarch64-apple-darwin
+
+      - name: Install Frontend Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch Bundled Compilers & Language Servers (aarch64-apple-darwin)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="aarch64-apple-darwin"
+          bash scripts/fetch-tectonic.sh "$TARGET"
+          bash scripts/fetch-biber.sh "$TARGET"
+          node scripts/fetch-language-servers.mjs --server tinymist --target "$TARGET" --install-mode resource
+          bash scripts/fetch-typst.sh "$TARGET"
+          bash scripts/fetch-pandoc.sh "$TARGET"
+
+      - name: Link clang runtime for whisper.cpp Metal code (Apple Silicon)
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime="$(xcrun clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
+          test -f "$runtime"
+          echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=-C link-arg=$runtime" >> "$GITHUB_ENV"
+
+      - name: Run Revision Tests & Frontend Build
+        run: |
+          pnpm test --run src/features/revision src/contributions/tabs.test.tsx src/styles/no-outline-utilities.test.ts
+          pnpm build
+
+      - name: Build Tauri macOS Bundle (.dmg)
+        run: pnpm tauri build --target aarch64-apple-darwin --bundles dmg
+
+      - name: Upload macOS .dmg Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oleafly-Revision-macOS-arm64
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (on tag or manual release_tag)
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Oleafly Revision Workbench (${{ inputs.release_tag || github.ref_name }})
+          files: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          draft: false
+          prerelease: false

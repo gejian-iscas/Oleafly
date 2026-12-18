@@ -97,6 +97,7 @@ export type RailTab =
   | "source"
   | "review"
   | "preflight"
+  | "revision"
   | "refs"
   | "research"
   | "collab"

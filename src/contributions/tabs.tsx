@@ -1,7 +1,8 @@
 import { lazy } from "@/lib/preloadable";
-import { FlaskConical, Folder, GitBranch, NotebookPen, Plug, Search, SearchCode, ShieldCheck } from "lucide-react";
+import { ClipboardCheck, FlaskConical, Folder, GitBranch, NotebookPen, Plug, Search, SearchCode, ShieldCheck } from "lucide-react";
 import { registerRailTab } from "@oleafly/registry";
 import { i18n, loadNamespace } from "@/i18n";
+import { useRevisionPendingBadge } from "@/features/revision/revisionStore";
 import { useGitStatusStore } from "@/store/git-status";
 import { useMcpActivityStore } from "@/store/mcp-activity";
 import { useResearchAttentionBadge } from "@/store/research-attention";
@@ -42,6 +43,11 @@ const ProjectNotesPanel = lazy(() =>
     await loadNamespace("notes");
     return { default: module.ProjectNotesPanel };
   }));
+
+const OleaflyRevisionPanel = lazy(() =>
+  import("@/features/revision/OleaflyRevisionPanel").then((module) => ({
+    default: module.OleaflyRevisionPanel,
+  })));
 
 export function registerRailTabs() {
   registerRailTab({
@@ -123,6 +129,16 @@ export function registerRailTabs() {
     order: 40,
     when: (ctx) => ctx.projectKind !== "image" && ctx.projectKind !== "diagram",
     panel: PreflightPanel,
+  });
+  registerRailTab({
+    id: "revision",
+    label: () => "论文返修",
+    icon: ClipboardCheck,
+    section: "review",
+    order: 45,
+    when: (ctx) => ctx.projectKind !== "image" && ctx.projectKind !== "diagram",
+    useBadge: () => useRevisionPendingBadge(),
+    panel: OleaflyRevisionPanel,
   });
   registerRailTab({
     id: "refs",
